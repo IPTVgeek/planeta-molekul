@@ -1,0 +1,12 @@
+# ключ подписи и пароли — никогда в репозиторий
+*.jks
+*.keystore
+keystore.properties
+# сборка
+.gradle/
+build/
+out/
+local.properties
+# файлы игры берутся из официального APK (см. verify.sh)
+app/src/main/assets/
+*.apk
