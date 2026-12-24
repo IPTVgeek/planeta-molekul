@@ -86,12 +86,12 @@ public class MainActivity extends Activity {
             String p = u.getPath() == null ? "" : u.getPath(); while (p.startsWith("/")) p = p.substring(1);
             if (p.isEmpty()) p = "index.html";
             if (r.isForMainFrame() && p.equals("index.html")) store.onPage();
-            InputStream in = store.open(p);
+            String q = store.real(p); InputStream in = store.open(q);
             if (in == null) {
                 if (p.endsWith(".php")) return null;
                 return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
             }
-            Map<String, String> h = new HashMap<>(); h.put("Cache-Control", p.endsWith(".html") || p.endsWith(".json") ? "no-store" : "max-age=600"); h.put("Access-Control-Allow-Origin", "*");
+            Map<String, String> h = new HashMap<>(); h.put("Cache-Control", p.endsWith(".html") || p.endsWith(".json") || !q.equals(p) ? "no-store" : "max-age=600"); h.put("Access-Control-Allow-Origin", "*");
             String t = mime(p);
             return new WebResourceResponse(t, t.startsWith("text/") || t.endsWith("json") || t.endsWith("javascript") ? "utf-8" : null, 200, "OK", h, in);
         }
@@ -101,7 +101,7 @@ public class MainActivity extends Activity {
             external(u); return true;
         }
         @Override public void onPageCommitVisible(WebView v, String u) { reveal(); }
-        @Override public void onPageFinished(WebView v, String u) { reveal(); store.check(() -> runOnUiThread(() -> js("window.appUpd&&appUpd()"))); }
+        @Override public void onPageFinished(WebView v, String u) { reveal(); store.check(() -> runOnUiThread(() -> js("window.appUpd&&appUpd()"))); store.work(); }
         /* на слабых устройствах система может закрыть процесс страницы: прогресс сохранён, просто открываем игру заново */
         @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { root.removeAllViews(); v.destroy(); if (v == web) { web = null;
             long now = SystemClock.elapsedRealtime(); if (now - crash0 > 60_000) { crash0 = now; crashes = 0; }
@@ -138,6 +138,12 @@ public class MainActivity extends Activity {
     /** То, что страница может попросить у приложения. */
     private final class Bridge {
         @JavascriptInterface public String ver() { return BuildInfo.NAME; }
+        /* дополнения: состояние, скачать или удалить, «про обновление с полной версии знаю» */
+        @JavascriptInterface public String packs() { return store.packs(); }
+        @JavascriptInterface public void pack(String k, boolean on) { store.want(k, on); }
+        @JavascriptInterface public void upd() { store.check(() -> runOnUiThread(() -> js("window.appUpd&&appUpd()")), true); }
+        @JavascriptInterface public String updSt() { return store.state(); }
+        @JavascriptInterface public void seen() { store.seen(); }
         @JavascriptInterface public void open(String u) { runOnUiThread(() -> external(Uri.parse(u))); }
         @JavascriptInterface public void exit() { runOnUiThread(MainActivity.this::finishAndRemoveTask); }
         @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> {
@@ -167,7 +173,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume(); if (web == null) return;
         web.onResume(); js("window.appPause&&appPause(0)");
-        if (shown) store.check(() -> runOnUiThread(() -> js("window.appUpd&&appUpd()")));
+        if (shown) { store.check(() -> runOnUiThread(() -> js("window.appUpd&&appUpd()"))); store.work(); }
     }
     @Override protected void onDestroy() { if (web != null) { root.removeAllViews(); web.destroy(); web = null; } super.onDestroy(); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) bars(); }
