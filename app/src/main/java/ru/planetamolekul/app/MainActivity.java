@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "PMApp");
         web.setWebViewClient(new Client()); web.setWebChromeClient(new Chrome());
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        web.setFocusable(true); web.setFocusableInTouchMode(true); web.requestFocus(); // телевизор: кнопки пульта сразу идут в игру
         ImageView logo = new ImageView(this); logo.setTag("logo"); logo.setImageResource(R.drawable.ic_fg); logo.setBackgroundColor(Color.parseColor("#04080E")); logo.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         root.addView(logo, new FrameLayout.LayoutParams(-1, -1));
         web.loadUrl(Store.SITE);
