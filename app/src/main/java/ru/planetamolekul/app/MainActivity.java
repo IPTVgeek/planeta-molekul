@@ -137,6 +137,8 @@ public class MainActivity extends Activity {
 
     /** То, что страница может попросить у приложения. */
     private final class Bridge {
+        /** Из какого магазина эта сборка: «rustore» или пусто. */
+        @JavascriptInterface public String store() { try (InputStream i = getAssets().open("store.txt")) { return new String(Store.all(i, 100), StandardCharsets.UTF_8).trim(); } catch (IOException e) { return ""; } }
         @JavascriptInterface public String ver() { return BuildInfo.NAME; }
         /* дополнения: состояние, скачать или удалить, «про обновление с полной версии знаю» */
         @JavascriptInterface public String packs() { return store.packs(); }
