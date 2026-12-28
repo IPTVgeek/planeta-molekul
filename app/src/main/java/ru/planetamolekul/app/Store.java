@@ -23,20 +23,31 @@ final class Store {
 
     static final class Man {
         long b; int min; JSONObject p = new JSONObject(), a = new JSONObject(); final Map<String, String> f = new HashMap<>();
+        /** Картинки по планетам: файл → дополнение (w0, w1…) и размер каждого дополнения. */
+        final Map<String, String> g = new HashMap<>(); final Map<String, Long> gn = new TreeMap<>();
         static Man parse(String s) throws Exception {
             JSONObject o = new JSONObject(s), m = o.getJSONObject("f");
             Man r = new Man(); r.b = o.getLong("b"); r.min = o.optInt("min", 1); if (o.has("p")) r.p = o.getJSONObject("p"); if (o.has("a")) r.a = o.getJSONObject("a");
             for (Iterator<String> i = m.keys(); i.hasNext(); ) { String k = i.next(); r.f.put(k, m.getString(k)); }
+            // «x» — маленькие картинки, которые лежат в самом APK. Отдельно от «f», чтобы версии до 1.7 их не качали
+            JSONObject x = o.optJSONObject("x"); if (x != null) for (Iterator<String> i = x.keys(); i.hasNext(); ) { String k = i.next(); r.f.put(k, x.getString(k)); }
+            JSONObject g = o.optJSONObject("g"); if (g != null) for (Iterator<String> i = g.keys(); i.hasNext(); ) {
+                String k = i.next(); if (!k.matches("w\\d+")) continue; JSONObject w = g.getJSONObject(k); r.gn.put(k, w.getLong("n"));
+                org.json.JSONArray l = w.getJSONArray("f"); for (int j = 0; j < l.length(); j++) r.g.put(l.getString(j), k);
+            }
             if (!r.f.containsKey("index.html")) throw new IOException("no index");
             return r;
         }
     }
 
-    static final String[] PACKS = {"voice", "music", "hd"};
+    private static List<String> names(Man m) { List<String> r = new ArrayList<>(Arrays.asList("voice", "music")); r.addAll(m.gn.keySet()); r.add("hd"); return r; }
+    private static long size(Man m, String k) { JSONObject i = m.p.optJSONObject(k); Long n = m.gn.get(k); return n != null ? n : i == null ? 0 : i.optLong("n"); }
     /** К какому дополнению относится файл; null — лежит в самом APK. */
     static String pack(Man m, String p) {
         if (p.startsWith("voice/") && p.endsWith(".mp3")) return "voice";
         if (p.startsWith("music/") && p.endsWith(".mp3")) return "music";
+        String g = m.g.get(p); if (g != null) return g;
+        if (p.startsWith("images/sm/")) return "hd"; // не нужна ни одной планете
         if (p.startsWith("images/") && p.indexOf('/', 7) < 0 && m.f.containsKey("images/sm/" + p.substring(7))) return "hd";
         return null;
     }
@@ -73,11 +84,14 @@ final class Store {
         clean(active);
     }
 
-    /** Большой картинки нет — вместо неё показываем маленькую из APK. */
+    /** Большой картинки нет — берём среднюю, если её докачали, иначе маленькую из APK. */
     String real(String path) {
-        String h = active.f.get(path);
-        return h != null && "hd".equals(pack(active, path)) && !new File(obj, h).exists() ? "images/sm/" + path.substring(7) : path;
+        if (!path.startsWith("images/") || pack(active, path) == null || has(path)) return path;
+        String n = path.substring(path.lastIndexOf('/') + 1), sm = "images/sm/" + n, xs = "images/xs/" + n;
+        if (!path.equals(sm) && active.f.containsKey(sm) && has(sm)) return sm;
+        return active.f.containsKey(xs) ? xs : path;
     }
+    private boolean has(String path) { String h = active.f.get(path); return h != null && new File(obj, h).exists(); }
 
     /** null — такого файла в игре нет (например sync.php), пусть идёт в сеть. */
     InputStream open(String path) {
@@ -108,6 +122,7 @@ final class Store {
                 byte[] raw = get(src + "files.json", 3_000_000);
                 last = System.currentTimeMillis();
                 Man m = Man.parse(new String(raw, StandardCharsets.UTF_8));
+                if (m.gn.isEmpty()) { st = "last"; return; } // на сайте список без маленьких картинок: он для прежних версий
                 if (m.b <= active.b) { st = "last"; return; }
                 if (m.min > BuildInfo.CODE) { st = "apk"; return; }
                 obj.mkdirs(); List<Map.Entry<String, String>> go = new ArrayList<>();
@@ -133,16 +148,17 @@ final class Store {
     /* ---------- дополнения ---------- */
 
     private Thread job;
-    private volatile String cur = "", err = "", stop = "";
+    private volatile String cur = "", err = "";
+    private final Set<String> stop = java.util.concurrent.ConcurrentHashMap.newKeySet(); // от чего отказались, пока оно качалось
     private volatile long got;
 
     /** Состояние для страницы: w — нужно, ok — готово, n — размер, g — скачано, e — ошибка (net, space). */
     String packs() {
         JSONObject r = new JSONObject();
         try {
-            for (String k : PACKS) {
-                JSONObject i = active.p.optJSONObject(k); boolean me = k.equals(cur);
-                r.put(k, new JSONObject().put("w", pref.getBoolean(k, false)).put("ok", pref.getBoolean(k + "_ok", false)).put("n", i == null ? 0 : i.optLong("n")).put("g", me ? got : 0).put("e", pref.getBoolean(k, false) && !me ? err : ""));
+            for (String k : names(active)) {
+                boolean me = k.equals(cur);
+                r.put(k, new JSONObject().put("w", pref.getBoolean(k, false)).put("ok", pref.getBoolean(k + "_ok", false)).put("n", size(active, k)).put("g", me ? got : 0).put("e", pref.getBoolean(k, false) && !me ? err : ""));
             }
             android.content.pm.PackageInfo p = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             r.put("up", p.firstInstallTime != p.lastUpdateTime && !pref.contains("seen")); // обновились с версии, где всё лежало внутри
@@ -156,9 +172,9 @@ final class Store {
 
     /** Страница просит скачать или удалить дополнение. */
     void want(final String k, boolean on) {
-        if (!Arrays.asList(PACKS).contains(k)) return;
-        if (on) { if (stop.equals(k)) stop = ""; pref.edit().putBoolean(k, true).apply(); work(); return; }
-        stop = k; pref.edit().putBoolean(k, false).putBoolean(k + "_ok", false).apply();
+        if (!names(active).contains(k)) return;
+        if (on) { pref.edit().putBoolean(k, true).apply(); work(); return; }
+        pref.edit().putBoolean(k, false).putBoolean(k + "_ok", false).apply(); stop.add(k);
         new Thread(() -> { synchronized (obj) {
             if (pref.getBoolean(k, false)) return;
             Man m = active; for (Map.Entry<String, String> e : m.f.entrySet()) if (k.equals(pack(m, e.getKey()))) new File(obj, e.getValue()).delete();
@@ -173,11 +189,12 @@ final class Store {
             try {
                 boolean again = true; Set<String> did = new HashSet<>();
                 while (again) { again = false;
-                    for (String k : PACKS) {
+                    for (String k : names(active)) {
                         if (!pref.getBoolean(k, false) || did.contains(k)) continue;
+                        stop.remove(k); synchronized (obj) { /* дождаться, пока удалится прежнее */ }
                         List<String> n = need(k); if (n.isEmpty()) { if (!pref.getBoolean(k + "_ok", false)) pref.edit().putBoolean(k + "_ok", true).apply(); continue; }
-                        got = 0; err = ""; cur = k; load(k, n.size()); cur = ""; if (!k.equals(stop)) did.add(k);
-                        if (pref.getBoolean(k, false)) pref.edit().putBoolean(k + "_ok", true).apply();
+                        got = 0; err = ""; cur = k; load(k, n.size()); cur = ""; if (!stop.contains(k)) did.add(k);
+                        if (pref.getBoolean(k, false) && !stop.contains(k)) pref.edit().putBoolean(k + "_ok", true).apply();
                         again = true;
                     }
                 }
@@ -189,7 +206,7 @@ final class Store {
 
     private static final class Space extends IOException { }
     private static final class Stop extends IOException { }
-    private void alive(String k) throws IOException { if (k.equals(stop)) throw new Stop(); }
+    private void alive(String k) throws IOException { if (stop.contains(k)) throw new Stop(); }
 
     private List<String> need(String k) {
         Man m = active; List<String> r = new ArrayList<>();
@@ -198,8 +215,9 @@ final class Store {
     }
 
     private void load(String k, int miss) throws Exception {
-        obj.mkdirs(); JSONObject i = active.p.optJSONObject(k); long n = i == null ? 0 : i.optLong("n");
+        obj.mkdirs(); JSONObject i = active.p.optJSONObject(k); long n = size(active, k);
         try {
+            if (dir.getUsableSpace() < n + 20_000_000) throw new Space();
             /* архив нужен, только когда не хватает многого; пара изменившихся файлов быстрее придёт с сайта */
             if (i != null && (miss > 40 || !k.equals("voice"))) {
                 String h = i.getString("h"); File z = new File(dir, k + "-" + h + ".part");
