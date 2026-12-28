@@ -148,7 +148,8 @@ final class Store {
     /* ---------- дополнения ---------- */
 
     private Thread job;
-    private volatile String cur = "", err = "", stop = "";
+    private volatile String cur = "", err = "";
+    private final Set<String> stop = java.util.concurrent.ConcurrentHashMap.newKeySet(); // от чего отказались, пока оно качалось
     private volatile long got;
 
     /** Состояние для страницы: w — нужно, ok — готово, n — размер, g — скачано, e — ошибка (net, space). */
@@ -172,8 +173,8 @@ final class Store {
     /** Страница просит скачать или удалить дополнение. */
     void want(final String k, boolean on) {
         if (!names(active).contains(k)) return;
-        if (on) { if (stop.equals(k)) stop = ""; pref.edit().putBoolean(k, true).apply(); work(); return; }
-        stop = k; pref.edit().putBoolean(k, false).putBoolean(k + "_ok", false).apply();
+        if (on) { pref.edit().putBoolean(k, true).apply(); work(); return; }
+        pref.edit().putBoolean(k, false).putBoolean(k + "_ok", false).apply(); stop.add(k);
         new Thread(() -> { synchronized (obj) {
             if (pref.getBoolean(k, false)) return;
             Man m = active; for (Map.Entry<String, String> e : m.f.entrySet()) if (k.equals(pack(m, e.getKey()))) new File(obj, e.getValue()).delete();
@@ -190,9 +191,10 @@ final class Store {
                 while (again) { again = false;
                     for (String k : names(active)) {
                         if (!pref.getBoolean(k, false) || did.contains(k)) continue;
+                        stop.remove(k); synchronized (obj) { /* дождаться, пока удалится прежнее */ }
                         List<String> n = need(k); if (n.isEmpty()) { if (!pref.getBoolean(k + "_ok", false)) pref.edit().putBoolean(k + "_ok", true).apply(); continue; }
-                        got = 0; err = ""; cur = k; load(k, n.size()); cur = ""; if (!k.equals(stop)) did.add(k);
-                        if (pref.getBoolean(k, false)) pref.edit().putBoolean(k + "_ok", true).apply();
+                        got = 0; err = ""; cur = k; load(k, n.size()); cur = ""; if (!stop.contains(k)) did.add(k);
+                        if (pref.getBoolean(k, false) && !stop.contains(k)) pref.edit().putBoolean(k + "_ok", true).apply();
                         again = true;
                     }
                 }
@@ -204,7 +206,7 @@ final class Store {
 
     private static final class Space extends IOException { }
     private static final class Stop extends IOException { }
-    private void alive(String k) throws IOException { if (k.equals(stop)) throw new Stop(); }
+    private void alive(String k) throws IOException { if (stop.contains(k)) throw new Stop(); }
 
     private List<String> need(String k) {
         Man m = active; List<String> r = new ArrayList<>();
